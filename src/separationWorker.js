@@ -8,7 +8,9 @@ const { TRAINING_SAMPLES, MODEL_SPEC_BINS, MODEL_SPEC_FRAMES, TRACKS } = CONSTAN
 // 0.1 overlap instead of library default 0.25 → ~20% fewer inference calls
 const OVERLAP = 0.1;
 
-const numThreads = self.navigator?.hardwareConcurrency ?? 4;
+// More than ~8 wasm threads gives little speed-up but multiplies memory use,
+// and on 12+ core machines it can fail with out-of-memory while creating the session.
+const numThreads = Math.min(self.navigator?.hardwareConcurrency ?? 4, 8);
 ort.env.wasm.wasmPaths = { wasm: wasmUrl, mjs: mjsUrl };
 ort.env.wasm.numThreads = numThreads;
 ort.env.wasm.simd = true;
@@ -20,11 +22,12 @@ let session = null;
 const MODEL_URL = CONSTANTS.DEFAULT_MODEL_URL;
 const MODEL_CACHE = 'kappa-models-v1';
 
-async function getModelBuffer() {
+async function getModelBuffer(skipCache = false) {
   let cache = null;
   try {
     cache = await caches.open(MODEL_CACHE);
-    const hit = await cache.match(MODEL_URL);
+    if (skipCache) await cache.delete(MODEL_URL); // drop a copy that failed to load
+    const hit = skipCache ? null : await cache.match(MODEL_URL);
     if (hit) {
       self.postMessage({ type: 'status', message: 'Loading model…' });
       return await hit.arrayBuffer();
@@ -82,7 +85,14 @@ const loadSession = async () => {
     },
   });
 
-  await proc.loadModel(await getModelBuffer());
+  try {
+    await proc.loadModel(await getModelBuffer());
+  } catch (err) {
+    // A cached model that is truncated or corrupt would otherwise fail on every
+    // run. Throw it away, download a fresh copy and try once more.
+    self.postMessage({ type: 'log', message: `Model load failed (${err?.message || err}); retrying with a fresh download` });
+    await proc.loadModel(await getModelBuffer(true));
+  }
   session = proc.session;
   return session;
 };
@@ -90,7 +100,9 @@ const loadSession = async () => {
 async function separateFast(leftChannel, rightChannel, sess) {
   const totalSamples = leftChannel.length;
   const stride = Math.floor(TRAINING_SAMPLES * (1 - OVERLAP));
-  const numSegments = Math.ceil(Math.max(1, totalSamples - TRAINING_SAMPLES) / stride) + 1;
+  // One segment per loop iteration below (the old formula undercounted by one
+  // whenever the tail was shorter than a stride, so progress could pass 100%).
+  const numSegments = Math.max(1, Math.ceil(totalSamples / stride));
   const numTracks = TRACKS.length;
 
   const outputs = Array.from({ length: numTracks }, () => ({
