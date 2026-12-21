@@ -223,6 +223,12 @@ function App() {
         }
         throw new Error(message);
       }
+      // Static hosts (e.g. Netlify) answer unknown URLs with index.html and a 200,
+      // so a "successful" response still has to look like audio from our endpoint.
+      const contentType = res.headers.get('Content-Type') || '';
+      if (!contentType.startsWith('audio/') || !res.headers.get('X-Audio-Ext')) {
+        throw new Error('YouTube import only works when KAPPA runs locally (npm run dev) with yt-dlp installed.');
+      }
       const blob = await res.blob();
       const title = decodeURIComponent(res.headers.get('X-Audio-Title') || 'YouTube audio');
       const ext = res.headers.get('X-Audio-Ext') || 'm4a';
