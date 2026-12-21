@@ -2,6 +2,13 @@
   command = "npm run build"
   publish = "dist"
 
+# There is no server-side API on Netlify (YouTube import is local-only), so
+# answer /api/* with a real 404 instead of the SPA page below.
+[[redirects]]
+  from = "/api/*"
+  to = "/index.html"
+  status = 404
+
 # SPA fallback — serve index.html for every route
 [[redirects]]
   from = "/*"
