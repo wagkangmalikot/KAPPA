@@ -195,9 +195,50 @@ function App() {
     if (scrubberRef.current) scrubberRef.current.value = '0';
   };
 
-  const handleMainFile = async (event) => {
+  const handleMainFile = (event) => {
     const file = event.target.files?.[0];
-    if (!file) return;
+    if (file) loadAudioFile(file);
+  };
+
+  // ── YouTube import (needs `npm run dev` + yt-dlp; see vite-youtube-plugin.js) ──
+  const [ytUrl, setYtUrl] = useState('');
+  const [ytLoading, setYtLoading] = useState(false);
+  const [ytError, setYtError] = useState('');
+
+  const handleYoutube = async () => {
+    const link = ytUrl.trim();
+    if (!link || ytLoading) return;
+    setYtLoading(true);
+    setYtError('');
+    try {
+      const res = await fetch(`/api/yt-audio?url=${encodeURIComponent(link)}`);
+      if (!res.ok) {
+        let message = `Request failed (HTTP ${res.status})`;
+        try {
+          const body = await res.json();
+          if (body?.error) message = body.error;
+        } catch { /* not JSON */ }
+        if (res.status === 404) {
+          message = 'YouTube import only works when KAPPA runs locally (npm run dev) with yt-dlp installed.';
+        }
+        throw new Error(message);
+      }
+      const blob = await res.blob();
+      const title = decodeURIComponent(res.headers.get('X-Audio-Title') || 'YouTube audio');
+      const ext = res.headers.get('X-Audio-Ext') || 'm4a';
+      const safeTitle = title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'YouTube audio';
+      // Fixed lastModified so re-importing the same video hits the stem cache.
+      const file = new File([blob], `${safeTitle}.${ext}`, { type: blob.type, lastModified: 0 });
+      await loadAudioFile(file);
+      setYtUrl('');
+    } catch (err) {
+      setYtError(err.message || String(err));
+    } finally {
+      setYtLoading(false);
+    }
+  };
+
+  const loadAudioFile = async (file) => {
     clearPreviousUrls();
     resetPlayerState();
     stopTabNodes();
@@ -1292,12 +1333,34 @@ function App() {
             <div>
               <div className="panel-label">Audio Source</div>
               {!audioName ? (
-                <label className="upload-zone">
-                  <div className="uz-icon">🎵</div>
-                  <div className="uz-text">Tap to load audio</div>
-                  <div className="uz-hint">MP3 · WAV · FLAC · AIFF</div>
-                  <input type="file" accept="audio/*" onChange={handleMainFile} />
-                </label>
+                <>
+                  <label className="upload-zone">
+                    <div className="uz-icon">🎵</div>
+                    <div className="uz-text">Tap to load audio</div>
+                    <div className="uz-hint">MP3 · WAV · FLAC · AIFF</div>
+                    <input type="file" accept="audio/*" onChange={handleMainFile} />
+                  </label>
+                  <div className="yt-divider">or paste a YouTube link</div>
+                  <form
+                    className="yt-row"
+                    onSubmit={(e) => { e.preventDefault(); handleYoutube(); }}
+                  >
+                    <input
+                      className="yt-input"
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://youtube.com/watch?v=…"
+                      value={ytUrl}
+                      onChange={(e) => { setYtUrl(e.target.value); setYtError(''); }}
+                      disabled={ytLoading}
+                    />
+                    <button className="yt-btn" type="submit" disabled={!ytUrl.trim() || ytLoading}>
+                      {ytLoading ? 'Fetching…' : 'Load'}
+                    </button>
+                  </form>
+                  {ytLoading && <p className="hint">Downloading audio from YouTube…</p>}
+                  {ytError && <p className="hint yt-error">{ytError}</p>}
+                </>
               ) : (
                 <div className="file-pill">
                   <span className="fp-icon">📄</span>

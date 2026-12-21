@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { youtubeAudioPlugin } from './vite-youtube-plugin.js';
 
 export default defineConfig({
   worker: {
@@ -15,6 +16,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    youtubeAudioPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
       // manifest is handled manually via public/manifest.webmanifest
